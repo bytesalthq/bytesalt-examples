@@ -1,0 +1,64 @@
+# Bytesalt CI Integration Example: GitLab CI
+# 
+# Setup Requirements:
+# - Masked and hidden CI/CD Variable: BYTESALT_CLIENT_ID
+# - Masked and hidden CI/CD Variable: BYTESALT_CLIENT_SECRET
+# - Masked and hidden CI/CD Variable: GITLAB_TOKEN (Project Access Token with Reporter role (or above) and read_api scope)
+#
+image: node:22
+
+stages:
+  - test
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+bytesalt_test:
+  stage: test
+  script:
+    - npm install
+    - npm start &
+    - npx wait-on http://localhost:3000
+    - apt-get update && apt-get install -y jq
+    - curl -fsSL https://bytesalt.com/install | sh
+    - |
+      if [ -z "$GITLAB_TOKEN" ]; then
+        echo "Error: GITLAB_TOKEN is not set. See Setup Requirements in the .gitlab-ci.yml file for details."
+        exit 1
+      fi
+      if [ -z "$CI_API_V4_URL" ] || [ -z "$CI_PROJECT_ID" ] || [ -z "$CI_MERGE_REQUEST_IID" ]; then
+        echo "Error: Missing GitLab merge request context (CI_API_V4_URL / CI_PROJECT_ID / CI_MERGE_REQUEST_IID)."
+        echo "Ensure this pipeline runs for merge_request_event."
+        exit 1
+      fi
+
+      # Generate merge request details and changes
+      bash ./scripts/fetch_mr_context_gitlab.sh \
+        --token "$GITLAB_TOKEN" \
+        --auth-mode "private-token" \
+        --api-v4-url "$CI_API_V4_URL" \
+        --project-id "$CI_PROJECT_ID" \
+        --mr-iid "$CI_MERGE_REQUEST_IID"
+
+      # Execute tests using flags for dynamic context
+      # Note: The default --fail-if policy applies (fails on critical or high severity issues)
+      # Customize with: --fail-if "result.issues.critical > 0" or similar
+      #
+      # The --tunnel flag is required to securely expose the application running on localhost 
+      # inside the CI runner to the Bytesalt platform.
+      bytesalt start "Test only the pull request changes likely to affect the application" \
+        --context @merge_request_details.txt \
+        --context @merge_request_changes.diff \
+        --output type=full,format=html,dest=report.html \
+        --output type=full,format=pdf,dest=report.pdf \
+        --output type=full,format=markdown,dest=report.md \
+        --output type=full,format=json,dest=report.json \
+        --tunnel
+  artifacts:
+    when: always
+    paths:
+      - report.html
+      - report.pdf
+      - report.md
+      - report.json

@@ -1,0 +1,78 @@
+# Bytesalt CI Integration Example: Azure Pipelines
+# 
+# Setup Requirements:
+# - Secret Variable: BYTESALT_CLIENT_ID
+# - Secret Variable: BYTESALT_CLIENT_SECRET
+# - Note: Ensure "Allow scripts to access the OAuth token" is checked in the job.
+#
+trigger: none
+
+pr:
+- main
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+- task: NodeTool@0
+  inputs:
+    versionSpec: '22.x'
+  displayName: 'Install Node.js'
+
+- script: |
+    npm install
+    npm start &
+  displayName: 'Install and Start App'
+
+- script: npx wait-on http://localhost:3000
+  displayName: 'Wait for App'
+
+- script: curl -fsSL https://bytesalt.com/install | sh
+  displayName: 'Install Bytesalt CLI'
+
+- script: |
+    if [ -z "$SYSTEM_ACCESSTOKEN" ]; then
+      echo "Error: SYSTEM_ACCESSTOKEN is not set. Enable 'Allow scripts to access the OAuth token'."
+      exit 1
+    fi
+    if [ -z "$SYSTEM_PULLREQUEST_PULLREQUESTID" ] || [ -z "$SYSTEM_TEAMFOUNDATIONCOLLECTIONURI" ] || [ -z "$SYSTEM_TEAMPROJECT" ] || [ -z "$BUILD_REPOSITORY_ID" ]; then
+      echo "Error: Missing Azure pull request context variables."
+      echo "Required: SYSTEM_PULLREQUEST_PULLREQUESTID, SYSTEM_TEAMFOUNDATIONCOLLECTIONURI, SYSTEM_TEAMPROJECT, BUILD_REPOSITORY_ID."
+      exit 1
+    fi
+
+    # Generate pull request details and changes
+    bash ./scripts/fetch_pr_context_azure.sh \
+      --access-token "$SYSTEM_ACCESSTOKEN" \
+      --pr-id "$SYSTEM_PULLREQUEST_PULLREQUESTID" \
+      --collection-uri "$SYSTEM_TEAMFOUNDATIONCOLLECTIONURI" \
+      --team-project "$SYSTEM_TEAMPROJECT" \
+      --repository-id "$BUILD_REPOSITORY_ID"
+
+    # Execute tests and save results to a dedicated reports directory
+    mkdir -p reports
+    bytesalt start "Test only the pull request changes likely to affect the application" \
+      --context @pull_request_details.txt \
+      --context @pull_request_changes.diff \
+      --output type=full,format=html,dest=reports/report.html \
+      --output type=full,format=pdf,dest=reports/report.pdf \
+      --output type=full,format=markdown,dest=reports/report.md \
+      --output type=full,format=json,dest=reports/report.json \
+      --tunnel
+  displayName: 'Run Bytesalt Tests'
+  env:
+    BYTESALT_CLIENT_ID: $(BYTESALT_CLIENT_ID)
+    BYTESALT_CLIENT_SECRET: $(BYTESALT_CLIENT_SECRET)
+    SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+    SYSTEM_PULLREQUEST_PULLREQUESTID: $(System.PullRequest.PullRequestId)
+    SYSTEM_TEAMFOUNDATIONCOLLECTIONURI: $(System.TeamFoundationCollectionUri)
+    SYSTEM_TEAMPROJECT: $(System.TeamProject)
+    BUILD_REPOSITORY_ID: $(Build.Repository.ID)
+
+- task: PublishPipelineArtifact@1
+  inputs:
+    targetPath: '$(System.DefaultWorkingDirectory)/reports'
+    artifact: 'BytesaltReports'
+    publishLocation: 'pipeline'
+  condition: always()
+  displayName: 'Publish Bytesalt Reports'

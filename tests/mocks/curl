@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+output_file=""
+accept_header=""
+auth_header=""
+url=""
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o)
+      output_file="$2"
+      shift 2
+      ;;
+    -H|--header)
+      header="$2"
+      case "$header" in
+        Accept:*)
+          accept_header="${header#Accept: }"
+          ;;
+        JOB-TOKEN:*|PRIVATE-TOKEN:*|Authorization:*)
+          auth_header="$header"
+          ;;
+      esac
+      shift 2
+      ;;
+    -w|-u)
+      shift 2
+      ;;
+    -s|-S|-L)
+      shift
+      ;;
+    http://*|https://*)
+      url="$1"
+      shift
+      ;;
+    *)
+      shift
+      ;;
+  esac
+done
+
+if [ -z "$output_file" ]; then
+  echo "mock curl error: missing -o output file" >&2
+  exit 2
+fi
+
+scenario="${MOCK_SCENARIO:-}"
+provider="${MOCK_PROVIDER:-}"
+if [ -z "$provider" ]; then
+  echo "mock curl error: MOCK_PROVIDER is required" >&2
+  exit 2
+fi
+
+provider_file="$(cd "$(dirname "$0")" && pwd)/providers/${provider}.sh"
+if [ ! -f "$provider_file" ]; then
+  echo "mock curl error: unknown MOCK_PROVIDER '$provider'" >&2
+  exit 2
+fi
+
+source "$provider_file"
+
+printf '%s' "$body" > "$output_file"
+printf '%s' "$status"

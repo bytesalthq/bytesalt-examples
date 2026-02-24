@@ -1,0 +1,77 @@
+# Bytesalt CI Integration Example: CircleCI
+# 
+# Setup Requirements:
+# - Environment Variable: BYTESALT_CLIENT_ID
+# - Environment Variable: BYTESALT_CLIENT_SECRET
+# - Environment Variable: GITHUB_TOKEN (Fine-grained Personal Access Token with "Pull requests: Read" scope OR Classic Personal Access Token with "repo" scope. Generate at https://github.com/settings/tokens)
+#
+version: 2.1
+
+jobs:
+  test:
+    docker:
+      - image: cimg/node:22.0
+    steps:
+      - checkout
+      - run:
+          name: Install Dependencies
+          command: npm install
+      - run:
+          name: Start App
+          command: npm start
+          background: true
+      - run:
+          name: Wait for App to be Ready
+          command: npx wait-on http://localhost:3000
+      - run:
+          name: Install Bytesalt CLI
+          command: curl -fsSL https://bytesalt.com/install | sh
+      - run:
+          name: Install jq
+          command: sudo apt-get update && sudo apt-get install -y jq
+      - run:
+          name: Run Bytesalt Tests
+          command: |
+            if [ -z "$GITHUB_TOKEN" ]; then
+              echo "Error: GITHUB_TOKEN is not set. Configure it in CircleCI project settings."
+              exit 1
+            fi
+            if [ -z "$CIRCLE_PULL_REQUEST" ]; then
+              echo "Error: CIRCLE_PULL_REQUEST is empty. Ensure this job runs for pull requests."
+              exit 1
+            fi
+
+            # Generate pull request details and changes
+            API_URL=$(echo "$CIRCLE_PULL_REQUEST" | sed -E "s|github.com/|api.github.com/repos/|; s|/pull/|/pulls/|")
+            bash ./scripts/fetch_pr_context_github.sh \
+              --token "$GITHUB_TOKEN" \
+              --pr-api-url "$API_URL"
+            
+            # Execute tests using flags for dynamic context
+            # Note: The default --fail-if policy applies (fails on critical or high severity issues)
+            # Customize with: --fail-if "result.issues.critical > 0" or similar
+            #
+            # The --tunnel flag is required to securely expose the application running on localhost 
+            # inside the CI runner to the Bytesalt platform.
+            bytesalt start "Test only the pull request changes likely to affect the application" \
+              --context @pull_request_details.txt \
+              --context @pull_request_changes.diff \
+              --output type=full,format=html,dest=report.html \
+              --output type=full,format=pdf,dest=report.pdf \
+              --output type=full,format=markdown,dest=report.md \
+              --output type=full,format=json,dest=report.json \
+              --tunnel
+      - store_artifacts:
+          path: report.html
+      - store_artifacts:
+          path: report.pdf
+      - store_artifacts:
+          path: report.md
+      - store_artifacts:
+          path: report.json
+
+workflows:
+  version: 2
+  integration:
+    jobs:
+      - test

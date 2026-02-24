@@ -1,0 +1,58 @@
+# Bytesalt CI Integration Example: Bitbucket Pipelines
+# 
+# Setup Requirements:
+# - Secured Variable: BYTESALT_CLIENT_ID
+# - Secured Variable: BYTESALT_CLIENT_SECRET
+# - Secured Variable: BITBUCKET_TOKEN (Repository Access Token with Pull Requests Read access)
+#
+image: node:22
+
+pipelines:
+  pull-requests:
+    '**':
+      - step:
+          name: Bytesalt Tests
+          services:
+            - docker
+          script:
+            - npm install
+            - npm start &
+            - npx wait-on http://localhost:3000
+            - curl -fsSL https://bytesalt.com/install | sh
+            - apt-get update && apt-get install -y jq
+            - |
+              if [ -z "$BITBUCKET_TOKEN" ]; then
+                echo "Error: BITBUCKET_TOKEN is not set. Configure it in repository variables."
+                exit 1
+              fi
+              if [ -z "$BITBUCKET_REPO_FULL_NAME" ] || [ -z "$BITBUCKET_PR_ID" ]; then
+                echo "Error: Missing Bitbucket pull request context (BITBUCKET_REPO_FULL_NAME / BITBUCKET_PR_ID)."
+                echo "Ensure this pipeline is triggered by a pull request."
+                exit 1
+              fi
+
+              # Generate pull request details and changes
+              bash ./scripts/fetch_pr_context_bitbucket.sh \
+                --token "$BITBUCKET_TOKEN" \
+                --repo-full-name "$BITBUCKET_REPO_FULL_NAME" \
+                --pr-id "$BITBUCKET_PR_ID"
+
+              # Execute tests using flags for dynamic context
+              # Note: The default --fail-if policy applies (fails on critical or high severity issues)
+              # Customize with: --fail-if "result.issues.critical > 0" or similar
+              #
+              # The --tunnel flag is required to securely expose the application running on localhost 
+              # inside the Bitbucket runner to the Bytesalt platform.
+              bytesalt start "Test only the pull request changes likely to affect the application" \
+                --context @pull_request_details.txt \
+                --context @pull_request_changes.diff \
+                --output type=full,format=html,dest=report.html \
+                --output type=full,format=pdf,dest=report.pdf \
+                --output type=full,format=markdown,dest=report.md \
+                --output type=full,format=json,dest=report.json \
+                --tunnel
+          artifacts:
+            - report.html
+            - report.pdf
+            - report.md
+            - report.json

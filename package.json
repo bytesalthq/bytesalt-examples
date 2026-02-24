@@ -1,0 +1,13 @@
+{
+    "name": "bytesalt-sample-app",
+    "version": "1.0.0",
+    "description": "A simple Node.js application for Bytesalt CI/CD integration examples.",
+    "main": "src/app.js",
+    "scripts": {
+        "start": "node src/app.js",
+        "test:scripts": "bash tests/run_script_tests.sh"
+    },
+    "dependencies": {
+        "express": "^4.18.2"
+    }
+}
